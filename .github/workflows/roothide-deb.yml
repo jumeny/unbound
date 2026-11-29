@@ -1,20 +1,17 @@
-name: Build RootHide Debian package
+name: Build and publish RootHide Debian package
 
 on:
-  workflow_dispatch:
   push:
-    branches: [build-ios-toast-1.13.0]
+    branches: [roothide-release-*]
     paths:
-      - "packages/loader/**"
       - ".github/scripts/build-roothide-deb.sh"
-      - ".github/workflows/roothide-deb.yml"
-
-concurrency:
-  group: roothide-package-${{ github.ref }}
-  cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: roothide-release-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -75,4 +72,32 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-# Limit Homebrew to the requested tool installs; avoid unrelated image upgrades.
+      - name: Publish RootHide GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          packages=(packages/loader/ios/packages/*.deb)
+          test "${#packages[@]}" -eq 1
+          deb="${packages[0]}"
+          checksum="$deb.sha256"
+          test -s "$checksum"
+
+          version="$(dpkg-deb -f "$deb" Version)"
+          tag="roothide-v$version"
+          title="Unbound RootHide $version"
+          notes="RootHide build from the jumeny/unbound fork. Architecture: iphoneos-arm64e. Integrity verification remains enabled; this fork build may not carry the upstream attestation."
+
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" "$deb" "$checksum" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$tag" "$deb" "$checksum" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "$title" \
+              --notes "$notes"
+          fi
+
+          echo "Published https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"
