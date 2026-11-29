@@ -7,10 +7,136 @@ namespace island = loader::dynamicisland;
 
 static UIView *islandOverlayView = nil;
 static island::Presentation islandPresentation;
+static id hingeInteraction             = nil;
+static UIWindow *hingeWindow           = nil;
+static bool underDisplayCameraObserved = false;
+
+typedef NSArray *(*ReservedRegionQuery)(id, SEL, id, NSUInteger);
+typedef void (^HingeUpdateHandler)(id, id);
+
+@protocol HingeInteractionInitializing
+- (instancetype)initWithUpdateHandler:(HingeUpdateHandler)handler;
+@end
 
 static CGRect rectOf(const island::Frame &frame)
 {
     return CGRectMake(frame.x, frame.y, frame.width, frame.height);
+}
+
+static bool overlayAllowedForWindow(UIWindow *window, CGRect frame)
+{
+    if (!window)
+    {
+        return false;
+    }
+
+    SEL querySelector = NSSelectorFromString(@"reservedRegionsOfKind:options:");
+    if (![window respondsToSelector:querySelector])
+    {
+        return true;
+    }
+
+    Class kindClass  = NSClassFromString(@"UIViewReservedRegionKind");
+    SEL kindSelector = NSSelectorFromString(@"occlusionRegionKind");
+    if (!kindClass || ![kindClass respondsToSelector:kindSelector])
+    {
+        return false;
+    }
+
+    id kind = ((id (*)(id, SEL)) objc_msgSend)(kindClass, kindSelector);
+    if (!kind)
+    {
+        return false;
+    }
+
+    NSArray *regions        = ((ReservedRegionQuery) objc_msgSend)(window, querySelector, kind, 1);
+    bool hasActiveOcclusion = false;
+    bool hasInactiveOcclusion = false;
+    SEL frameSelector         = NSSelectorFromString(@"frame");
+    SEL activeSelector        = NSSelectorFromString(@"isActive");
+    for (id region in regions)
+    {
+        if (![region respondsToSelector:frameSelector]
+            || ![region respondsToSelector:activeSelector])
+        {
+            hasInactiveOcclusion       = true;
+            underDisplayCameraObserved = true;
+            continue;
+        }
+
+        CGRect regionFrame = ((CGRect (*)(id, SEL)) objc_msgSend)(region, frameSelector);
+        if (!CGRectIntersectsRect(frame, regionFrame))
+        {
+            continue;
+        }
+
+        bool active = ((BOOL (*)(id, SEL)) objc_msgSend)(region, activeSelector);
+        if (active)
+        {
+            hasActiveOcclusion = true;
+        }
+        else
+        {
+            hasInactiveOcclusion       = true;
+            underDisplayCameraObserved = true;
+        }
+    }
+
+    return island::overlayAllowed(hasActiveOcclusion, hasInactiveOcclusion,
+                                  underDisplayCameraObserved);
+}
+
+static void removeDynamicIslandOverlay(void)
+{
+    [islandOverlayView removeFromSuperview];
+    islandOverlayView = nil;
+}
+
+static void updateDynamicIslandOverlayForReservedRegions(void)
+{
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive)
+        {
+            [Utilities showDynamicIslandOverlay];
+        }
+        else
+        {
+            removeDynamicIslandOverlay();
+        }
+    });
+}
+
+static void observeHinge(UIWindow *window)
+{
+    if (!window || hingeWindow == window)
+    {
+        return;
+    }
+
+    if (hingeWindow && hingeInteraction)
+    {
+        [hingeWindow removeInteraction:hingeInteraction];
+    }
+
+    hingeWindow = window;
+
+    Class hingeClass = NSClassFromString(@"UIHingeInteraction");
+    SEL initializer  = NSSelectorFromString(@"initWithUpdateHandler:");
+    if (!hingeClass || ![hingeClass instancesRespondToSelector:initializer])
+    {
+        return;
+    }
+
+    HingeUpdateHandler handler = ^(__unused id interaction, __unused id update) {
+        updateDynamicIslandOverlayForReservedRegions();
+    };
+    id<HingeInteractionInitializing> interaction =
+        (id<HingeInteractionInitializing>) [hingeClass alloc];
+    hingeInteraction = [interaction initWithUpdateHandler:handler];
+    if (hingeInteraction)
+    {
+        [window addInteraction:hingeInteraction];
+    }
 }
 
 static island::ViewState islandViewState(void)
@@ -307,13 +433,14 @@ static void addRect(UIBezierPath *path, CGFloat x, CGFloat y, CGFloat width, CGF
 
 + (void)showDynamicIslandOverlay
 {
+    observeHinge([self keyWindow]);
     island::Plan plan = islandPresentation.show(islandViewState());
     if (plan.create)
     {
         [self createDynamicIslandOverlayView];
     }
 
-    if (!plan.reveal)
+    if (!plan.reveal || !islandOverlayView)
     {
         return;
     }
@@ -344,13 +471,6 @@ static void addRect(UIBezierPath *path, CGFloat x, CGFloat y, CGFloat width, CGF
 
 + (void)createDynamicIslandOverlayView
 {
-    if (islandOverlayView)
-    {
-        [Logger debug:LOG_CATEGORY_UTILITIES
-               format:@"Island overlay view already exists, skipping creation"];
-        return;
-    }
-
     UIWindow *keyWindow = [self keyWindow];
     if (!keyWindow)
     {
@@ -367,12 +487,30 @@ static void addRect(UIBezierPath *path, CGFloat x, CGFloat y, CGFloat width, CGF
     }
 
     island::Frame frame = cutout->frame;
+    observeHinge(keyWindow);
+    if (!overlayAllowedForWindow(keyWindow, rectOf(frame)))
+    {
+        removeDynamicIslandOverlay();
+        return;
+    }
+
     if (!CGRectContainsRect(keyWindow.bounds, rectOf(frame)))
     {
         [Logger info:LOG_CATEGORY_UTILITIES
               format:@"Screen cutout %@ is outside Discord's window %@, skipping overlay",
                      NSStringFromCGRect(rectOf(frame)), NSStringFromCGRect(keyWindow.bounds)];
         return;
+    }
+
+    if (islandOverlayView)
+    {
+        if (islandOverlayView.superview == keyWindow
+            && CGRectEqualToRect(islandOverlayView.frame, rectOf(frame)))
+        {
+            return;
+        }
+
+        removeDynamicIslandOverlay();
     }
 
     [Logger debug:LOG_CATEGORY_UTILITIES

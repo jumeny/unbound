@@ -189,10 +189,15 @@ function tagThemeContext(mdl: ThemeContextModule) {
 	if (hookPatched.has(mdl)) return;
 
 	hookPatched.add(mdl);
-	HookPatcher.before(mdl, 'RootThemeContextProvider', ({ args }) => {
-		const id = useStore(ThemeStore, (state) => state.applied);
-		const draft = useStore(ThemeStore, (state) => (state.preview ? state.revision : 0));
-		const background = useStore(ThemeStore, (state) => state.background);
+	HookPatcher.before(mdl, 'RootThemeContextProvider', useTagRootProps);
+}
+
+function useTagRootProps({ args }: { args: [ThemeContextProps?, ...unknown[]] }) {
+	const id = useStore(ThemeStore, (state) => state.applied);
+	const draft = useStore(ThemeStore, (state) => (state.preview ? state.revision : 0));
+	const background = useStore(ThemeStore, (state) => state.background);
+
+	try {
 		const [props] = args;
 
 		if (!active) return;
@@ -207,8 +212,10 @@ function tagThemeContext(mdl: ThemeContextModule) {
 
 		if (!tag) return;
 
-		args[0] = { ...props, enabledExperiments: tagExperiments(props.enabledExperiments, tag) };
-	});
+		args[0] = { ...props, enabledExperiments: tagExperiments(props?.enabledExperiments, tag) };
+	} catch (error) {
+		Logger.error('Failed to tag the root theme context:', error);
+	}
 }
 
 // Shown while a theme edit is open and no editor screen is, so the user can return to it from anywhere.
