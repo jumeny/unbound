@@ -5,6 +5,7 @@ on:
     branches: [roothide-release-*]
     paths:
       - ".github/scripts/build-roothide-deb.sh"
+      - "packages/loader/ios/**"
 
 permissions:
   contents: write
