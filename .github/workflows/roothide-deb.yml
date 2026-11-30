@@ -1,21 +1,17 @@
-name: Build and publish RootHide Debian package
+name: Build and publish RootHide .deb
 
 on:
-  push:
-    branches: [roothide-release-*]
-    paths:
-      - ".github/scripts/build-roothide-deb.sh"
-      - "packages/loader/ios/**"
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: roothide-release-${{ github.ref }}
+  group: roothide-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build:
+  release:
     runs-on: macos-15-intel
     timeout-minutes: 60
     env:
@@ -24,6 +20,7 @@ jobs:
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       HOMEBREW_NO_INSTALL_UPGRADE: "1"
       HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+      GH_TOKEN: ${{ github.token }}
 
     steps:
       - name: Checkout source and submodules
@@ -59,46 +56,6 @@ jobs:
           test -d "$THEOS/makefiles"
           test -x "$THEOS/bin/nic.pl" || test -d "$THEOS/bin"
 
-      - name: Build and verify RootHide package
+      - name: Build and publish
         shell: bash
-        run: bash .github/scripts/build-roothide-deb.sh
-
-      - name: Upload RootHide package and checksum
-        uses: actions/upload-artifact@v4
-        with:
-          name: unbound-roothide-deb
-          path: |
-            packages/loader/ios/packages/*.deb
-            packages/loader/ios/packages/*.deb.sha256
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Publish RootHide GitHub release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          packages=(packages/loader/ios/packages/*.deb)
-          test "${#packages[@]}" -eq 1
-          deb="${packages[0]}"
-          checksum="$deb.sha256"
-          test -s "$checksum"
-
-          version="$(dpkg-deb -f "$deb" Version)"
-          tag="roothide-v$version"
-          title="Unbound RootHide $version"
-          notes="RootHide build from the jumeny/unbound fork. Architecture: iphoneos-arm64e. Integrity verification remains enabled; this fork build may not carry the upstream attestation."
-
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$tag" "$deb" "$checksum" --clobber --repo "$GITHUB_REPOSITORY"
-          else
-            gh release create "$tag" "$deb" "$checksum" \
-              --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" \
-              --title "$title" \
-              --notes "$notes"
-          fi
-
-          echo "Published https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"
+        run: bash .github/scripts/release-roothide-deb.sh
