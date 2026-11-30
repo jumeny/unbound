@@ -1,11 +1,15 @@
 name: Build and publish RootHide .deb
 
 on:
+  push:
+    branches:
+      - "roothide-release-*"
   workflow_dispatch:
 
 permissions:
   contents: write
 
+# Keep only the newest requested build for this release branch.
 concurrency:
   group: roothide-${{ github.ref }}
   cancel-in-progress: true
@@ -56,6 +60,7 @@ jobs:
           test -d "$THEOS/makefiles"
           test -x "$THEOS/bin/nic.pl" || test -d "$THEOS/bin"
 
+      # One script builds, validates, checksums, and publishes the release.
       - name: Build and publish
         shell: bash
         run: bash .github/scripts/release-roothide-deb.sh
