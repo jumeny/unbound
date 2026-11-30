@@ -37,7 +37,7 @@ rm -f "$PACKAGE_DIR"/*.deb "$PACKAGE_DIR"/*.deb.sha256
 
 loader_version="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$LOADER_ROOT/version.json")"
 [[ -n "$loader_version" ]] || fail "could not read loader version from version.json"
-unbound-tools loader-version --set "$loader_version"
+(cd "$LOADER_ROOT" && unbound-tools loader-version --set "$loader_version")
 
 printf 'Building loader version %s from %s\n' "$loader_version" "$LOADER_ROOT"
 printf 'Theos: %s\n' "$THEOS"
