@@ -3,8 +3,6 @@ name: Issue triage
 on:
     issues:
         types: [opened, edited]
-    schedule:
-        - cron: '23 4 * * *'
     workflow_dispatch:
 
 permissions:
